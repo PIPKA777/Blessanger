@@ -1,0 +1,134 @@
+@page "/register"
+@layout Blessanger.Web.Components.Layout.AuthLayout
+@using Microsoft.AspNetCore.Identity
+@inject UserManager<AppUser> UserMgr
+@inject NavigationManager Nav
+
+<PageTitle>Register — Blessanger</PageTitle>
+
+<div class="auth-card">
+    <div class="auth-logo">
+        <span class="logo-icon-lg">✦</span>
+        <h1>Create Account</h1>
+        <p>Join Blessanger today</p>
+    </div>
+
+    @if (!string.IsNullOrEmpty(errorMsg))
+    {
+        <div class="alert alert-error">
+            <i class="fa fa-exclamation-circle"></i> @errorMsg
+        </div>
+    }
+
+    <div class="form-group">
+        <label>Username</label>
+        <div class="input-wrap @(HasError("Username") ? "invalid-wrap" : "")">
+            <i class="fa fa-at"></i>
+            <input type="text" @bind="model.Username" placeholder="min. 3 chars (letters, numbers, _)" />
+        </div>
+        @if (HasError("Username")) { <span class="field-error">@GetError("Username")</span> }
+    </div>
+
+    <div class="form-group">
+        <label>Display Name</label>
+        <div class="input-wrap @(HasError("DisplayName") ? "invalid-wrap" : "")">
+            <i class="fa fa-user"></i>
+            <input type="text" @bind="model.DisplayName" placeholder="How others see you" />
+        </div>
+        @if (HasError("DisplayName")) { <span class="field-error">@GetError("DisplayName")</span> }
+    </div>
+
+    <div class="form-group">
+        <label>Email</label>
+        <div class="input-wrap @(HasError("Email") ? "invalid-wrap" : "")">
+            <i class="fa fa-envelope"></i>
+            <input type="email" @bind="model.Email" placeholder="you@email.com" />
+        </div>
+        @if (HasError("Email")) { <span class="field-error">@GetError("Email")</span> }
+    </div>
+
+    <div class="form-group">
+        <label>Password</label>
+        <div class="input-wrap @(HasError("Password") ? "invalid-wrap" : "")">
+            <i class="fa fa-lock"></i>
+            <input type="password" @bind="model.Password" placeholder="Min. 6 characters" />
+        </div>
+        @if (HasError("Password")) { <span class="field-error">@GetError("Password")</span> }
+    </div>
+
+    <div class="form-group">
+        <label>Confirm Password</label>
+        <div class="input-wrap @(HasError("ConfirmPassword") ? "invalid-wrap" : "")">
+            <i class="fa fa-lock"></i>
+            <input type="password" @bind="model.ConfirmPassword" placeholder="Repeat password" />
+        </div>
+        @if (HasError("ConfirmPassword")) { <span class="field-error">@GetError("ConfirmPassword")</span> }
+    </div>
+
+    <button class="btn btn-primary btn-full" @onclick="HandleRegister" disabled="@isLoading">
+        @if (isLoading) { <span class="spinner"></span> <span>Creating...</span> }
+        else { <span>Create Account</span> }
+    </button>
+
+    <div class="auth-footer">
+        Already have an account? <a href="/login">Sign in</a>
+    </div>
+</div>
+
+@code {
+    private RegisterModel model = new();
+    private string? errorMsg;
+    private bool isLoading = false;
+    private Dictionary<string, string> fieldErrors = new();
+
+    private async Task HandleRegister()
+    {
+        isLoading = true;
+        fieldErrors.Clear();
+        errorMsg = null;
+        StateHasChanged();
+
+        var validator = new RegisterModelValidator();
+        var result = await validator.ValidateAsync(model);
+        if (!result.IsValid)
+        {
+            foreach (var err in result.Errors)
+                fieldErrors[err.PropertyName] = err.ErrorMessage;
+            isLoading = false;
+            return;
+        }
+
+        // Check username not taken
+        var existing = await UserMgr.FindByNameAsync(model.Username);
+        if (existing != null)
+        {
+            errorMsg = "Username is already taken.";
+            isLoading = false;
+            return;
+        }
+
+        var user = new AppUser
+        {
+            UserName = model.Username,
+            Email = model.Email,
+            DisplayName = model.DisplayName,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        var createResult = await UserMgr.CreateAsync(user, model.Password);
+        if (createResult.Succeeded)
+        {
+            // Redirect to server-side signin endpoint (cookies can't be set in Blazor circuit)
+            var encoded = Uri.EscapeDataString(model.Password);
+            Nav.NavigateTo($"/api/signin?username={model.Username}&password={encoded}&returnUrl=/", forceLoad: true);
+        }
+        else
+        {
+            errorMsg = string.Join("; ", createResult.Errors.Select(e => e.Description));
+            isLoading = false;
+        }
+    }
+
+    private bool HasError(string field) => fieldErrors.ContainsKey(field);
+    private string GetError(string field) => fieldErrors.TryGetValue(field, out var msg) ? msg : "";
+}

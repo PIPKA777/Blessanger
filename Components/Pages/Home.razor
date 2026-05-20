@@ -1,0 +1,199 @@
+@page "/"
+@attribute [Authorize]
+@inject ChatService ChatSvc
+@inject AuthenticationStateProvider AuthState
+@inject NavigationManager Nav
+
+<PageTitle>Chats — Blessanger</PageTitle>
+
+<div class="chats-panel">
+    <div class="panel-header">
+        <h2>Messages</h2>
+        @if (chats.Any())
+        {
+            <span class="badge">@chats.Count</span>
+        }
+    </div>
+
+    <div class="sidebar-search">
+        <div class="search-box">
+            <i class="fa fa-search"></i>
+            <input type="text" placeholder="Search chats..." value="@searchQuery" @oninput="FilterChats" />
+        </div>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="loading-list">
+            @for (int i = 0; i < 6; i++)
+            {
+                <div class="chat-skeleton">
+                    <div class="sk-avatar"></div>
+                    <div class="sk-lines">
+                        <div class="sk-line sk-title"></div>
+                        <div class="sk-line sk-sub"></div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else if (!filteredChats.Any())
+    {
+        <div class="empty-state" style="padding:40px 20px">
+            <div class="empty-icon">💬</div>
+            <h3>No chats yet</h3>
+            <p>Find people in Contacts</p>
+            <button class="btn btn-primary btn-sm" @onclick='() => Nav.NavigateTo("/contacts")'>
+                <i class="fa fa-users"></i> Find people
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="chat-list">
+            @foreach (var chat in filteredChats)
+            {
+                var name = GetChatName(chat);
+                var lastMsg = chat.Messages.FirstOrDefault();
+                var unread = unreadCounts.TryGetValue(chat.Id, out var u) ? u : 0;
+                var initial = name.FirstOrDefault().ToString().ToUpper();
+
+                <div class="chat-item @(selectedChatId == chat.Id ? "active" : "")"
+                     @onclick="() => OpenChat(chat.Id)">
+                    <div class="avatar @(chat.IsGroup ? "group-avatar" : "")">
+                        @if (chat.IsGroup)
+                        {
+                            <i class="fa fa-users" style="font-size:14px"></i>
+                        }
+                        else
+                        {
+                            @initial
+                        }
+                    </div>
+                    <div class="chat-info">
+                        <div class="chat-top">
+                            <span class="chat-name">@name</span>
+                            <span class="chat-time">@FormatTime(chat.LastActivity)</span>
+                        </div>
+                        <div class="chat-bottom">
+                            <span class="chat-preview">
+                                @if (lastMsg != null)
+                                {
+                                    @(lastMsg.IsDeleted ? "Message deleted" :
+                                      lastMsg.SenderId == currentUserId ? $"You: {Truncate(lastMsg.Content, 30)}" :
+                                      Truncate(lastMsg.Content, 35))
+                                }
+                                else
+                                {
+                                    <em>No messages yet</em>
+                                }
+                            </span>
+                            @if (unread > 0)
+                            {
+                                <span class="unread-badge">@(unread > 99 ? "99+" : unread.ToString())</span>
+                            }
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+<div class="chat-main">
+    @if (selectedChatId.HasValue)
+    {
+        <ChatWindow ChatId="selectedChatId.Value"
+                    CurrentUserId="@currentUserId"
+                    OnMessageSent="RefreshChatList" />
+    }
+    else
+    {
+        <div class="no-chat-selected">
+            <div class="welcome-art">✦</div>
+            <h2>Welcome to Blessanger</h2>
+            <p>Select a conversation or start a new one</p>
+            <button class="btn btn-primary" @onclick='() => Nav.NavigateTo("/contacts")'>
+                <i class="fa fa-plus"></i> New Chat
+            </button>
+        </div>
+    }
+</div>
+
+@code {
+    private List<Chat> chats = new();
+    private List<Chat> filteredChats = new();
+    private Dictionary<int, int> unreadCounts = new();
+    private string? currentUserId;
+    private int? selectedChatId;
+    private bool isLoading = true;
+    private string searchQuery = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        currentUserId = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        await LoadChats();
+
+        // Open chat from query string (from Contacts page)
+        var uri = new Uri(Nav.Uri);
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        if (int.TryParse(query["chat"], out var chatId))
+            OpenChat(chatId);
+    }
+
+    private async Task LoadChats()
+    {
+        if (currentUserId == null) return;
+        chats = await ChatSvc.GetUserChatsAsync(currentUserId);
+        foreach (var c in chats)
+            unreadCounts[c.Id] = await ChatSvc.GetUnreadCountAsync(c.Id, currentUserId);
+        FilterChats(null);
+        isLoading = false;
+        StateHasChanged();
+    }
+
+    private async Task RefreshChatList()
+    {
+        if (currentUserId == null) return;
+        chats = await ChatSvc.GetUserChatsAsync(currentUserId);
+        if (selectedChatId.HasValue)
+            unreadCounts[selectedChatId.Value] = 0;
+        FilterChats(null);
+        StateHasChanged();
+    }
+
+    private void FilterChats(ChangeEventArgs? e)
+    {
+        if (e != null) searchQuery = e.Value?.ToString() ?? "";
+        filteredChats = string.IsNullOrWhiteSpace(searchQuery)
+            ? chats
+            : chats.Where(c => GetChatName(c).Contains(searchQuery, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    private void OpenChat(int chatId)
+    {
+        selectedChatId = chatId;
+        unreadCounts[chatId] = 0;
+        _ = ChatSvc.MarkAsReadAsync(chatId, currentUserId!);
+        StateHasChanged();
+    }
+
+    private string GetChatName(Chat chat)
+    {
+        if (chat.IsGroup) return chat.Name ?? "Group";
+        var other = chat.Participants.FirstOrDefault(p => p.UserId != currentUserId)?.User;
+        return other?.DisplayName ?? other?.UserName ?? "Unknown";
+    }
+
+    private static string FormatTime(DateTime dt)
+    {
+        var local = dt.ToLocalTime();
+        if (local.Date == DateTime.Today) return local.ToString("HH:mm");
+        if (local.Date == DateTime.Today.AddDays(-1)) return "Yesterday";
+        return local.ToString("dd/MM");
+    }
+
+    private static string Truncate(string s, int len) =>
+        s.Length > len ? s[..len] + "…" : s;
+}

@@ -1,0 +1,103 @@
+@page "/login"
+@layout Blessanger.Web.Components.Layout.AuthLayout
+@using Microsoft.AspNetCore.Identity
+@inject UserManager<AppUser> UserMgr
+@inject NavigationManager Nav
+
+<PageTitle>Login — Blessanger</PageTitle>
+
+<div class="auth-card">
+    <div class="auth-logo">
+        <span class="logo-icon-lg">✦</span>
+        <h1>Blessanger</h1>
+        <p>Your blessed messenger</p>
+    </div>
+
+    @if (!string.IsNullOrEmpty(errorMsg))
+    {
+        <div class="alert alert-error">
+            <i class="fa fa-exclamation-circle"></i> @errorMsg
+        </div>
+    }
+
+    <div class="form-group">
+        <label>Username</label>
+        <div class="input-wrap">
+            <i class="fa fa-user"></i>
+            <input type="text" @bind="username" placeholder="Enter username" />
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>Password</label>
+        <div class="input-wrap">
+            <i class="fa fa-lock"></i>
+            <input type="@(showPass ? "text" : "password")" @bind="password" placeholder="Enter password" />
+            <button type="button" class="pass-toggle" @onclick="() => showPass = !showPass">
+                <i class="fa @(showPass ? "fa-eye-slash" : "fa-eye")"></i>
+            </button>
+        </div>
+    </div>
+
+    <div class="form-check">
+        <input type="checkbox" id="remember" @bind="rememberMe" />
+        <label for="remember">Remember me</label>
+    </div>
+
+    <button class="btn btn-primary btn-full" @onclick="HandleLogin" disabled="@isLoading">
+        @if (isLoading) { <span class="spinner"></span> <span>Signing in...</span> }
+        else { <span>Sign In</span> }
+    </button>
+
+    <div class="auth-footer">
+        Don't have an account? <a href="/register">Sign up</a>
+    </div>
+
+    <div class="demo-hint">
+        <i class="fa fa-info-circle"></i>
+        Demo: <strong>alice</strong> / <strong>password123</strong>
+    </div>
+</div>
+
+@code {
+    private string username = "";
+    private string password = "";
+    private bool rememberMe = false;
+    private string? errorMsg;
+    private bool isLoading = false;
+    private bool showPass = false;
+
+    private async Task HandleLogin()
+    {
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+        {
+            errorMsg = "Please enter username and password.";
+            return;
+        }
+
+        isLoading = true;
+        errorMsg = null;
+        StateHasChanged();
+
+        // Verify credentials without signing in (can't set cookies in Blazor circuit)
+        var user = await UserMgr.FindByNameAsync(username);
+        if (user == null)
+        {
+            errorMsg = "Invalid username or password.";
+            isLoading = false;
+            return;
+        }
+
+        var valid = await UserMgr.CheckPasswordAsync(user, password);
+        if (!valid)
+        {
+            errorMsg = "Invalid username or password.";
+            isLoading = false;
+            return;
+        }
+
+        // Hand off to server-side endpoint that sets the auth cookie
+        var encoded = Uri.EscapeDataString(password);
+        Nav.NavigateTo($"/api/signin?username={username}&password={encoded}&returnUrl=/", forceLoad: true);
+    }
+}

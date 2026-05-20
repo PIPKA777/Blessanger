@@ -1,0 +1,451 @@
+@using Microsoft.AspNetCore.SignalR.Client
+@using Microsoft.AspNetCore.Http
+@inject ChatService ChatSvc
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@inject IHttpContextAccessor HttpContextAccessor
+@implements IAsyncDisposable
+
+<div class="chat-window">
+    @if (chat == null)
+    {
+        <div class="loading-chat"><span class="spinner lg"></span></div>
+    }
+    else
+    {
+        <!-- Header -->
+        <div class="chat-header">
+            <div class="chat-header-info">
+                <div class="avatar @(chat.IsGroup ? "group-avatar" : "")">
+                    @if (chat.IsGroup)
+                    {
+                        <i class="fa fa-users"></i>
+                    }
+                    else
+                    {
+                        <span>@(GetOtherUser()?.DisplayName?.FirstOrDefault())</span>
+                        @if (GetOtherUser()?.IsOnline == true)
+                        {
+                            <span class="online-dot"></span>
+                        }
+                    }
+                </div>
+                <div class="header-text">
+                    <span class="header-name">
+                        @(chat.IsGroup ? chat.Name : GetOtherUser()?.DisplayName ?? GetOtherUser()?.UserName)
+                    </span>
+                    <span class="header-sub">
+                        @if (typingUsers.Any())
+                        {
+                            <em class="typing-indicator">@string.Join(", ", typingUsers) typing...</em>
+                        }
+                        else if (chat.IsGroup)
+                        {
+                            @($"{chat.Participants.Count} members")
+                        }
+                        else
+                        {
+                            @(GetOtherUser()?.IsOnline == true ? "Online" : "Offline")
+                        }
+                    </span>
+                </div>
+            </div>
+            <div class="chat-header-actions">
+                <button class="icon-btn" title="Search"><i class="fa fa-search"></i></button>
+                <button class="icon-btn" title="Info"><i class="fa fa-info-circle"></i></button>
+            </div>
+        </div>
+
+        <!-- Messages -->
+        <div class="messages-container" id="messages-container">
+            @if (isLoadingMessages)
+            {
+                <div class="messages-loading"><span class="spinner"></span></div>
+            }
+            else if (!messages.Any())
+            {
+                <div class="no-messages">
+                    <div class="no-messages-icon">💬</div>
+                    <p>No messages yet. Say hello!</p>
+                </div>
+            }
+            else
+            {
+                <div class="messages-list">
+                    @{
+                        DateTime? lastDate = null;
+                    }
+                    @foreach (var msg in messages)
+                    {
+                        var isMine = msg.SenderId == CurrentUserId;
+                        var msgDate = msg.SentAt.ToLocalTime().Date;
+
+                        @if (lastDate == null || lastDate != msgDate)
+                        {
+                            <div class="date-divider">
+                                <span>@FormatDate(msgDate)</span>
+                            </div>
+                            lastDate = msgDate;
+                        }
+
+                        <div class="message-wrapper @(isMine ? "mine" : "theirs")">
+                            @if (!isMine && chat.IsGroup)
+                            {
+                                <div class="avatar avatar-xs">
+                                    <span>@(msg.Sender?.DisplayName?.FirstOrDefault())</span>
+                                </div>
+                            }
+                            <div class="message-bubble @(isMine ? "bubble-mine" : "bubble-theirs") @(msg.IsDeleted ? "deleted" : "")">
+                                @if (!isMine && chat.IsGroup)
+                                {
+                                    <div class="msg-sender-name">@msg.Sender?.DisplayName</div>
+                                }
+                                @if (msg.ReplyToId.HasValue && msg.ReplyTo != null)
+                                {
+                                    <div class="reply-preview">
+                                        <div class="reply-author">@msg.ReplyTo.Sender?.DisplayName</div>
+                                        <div class="reply-text">@Truncate(msg.ReplyTo.Content, 60)</div>
+                                    </div>
+                                }
+                                @if (msg.IsDeleted)
+                                {
+                                    <em class="deleted-text"><i class="fa fa-ban"></i> Message deleted</em>
+                                }
+                                else
+                                {
+                                    <div class="msg-content">@msg.Content</div>
+                                }
+                                <div class="msg-meta">
+                                    <span class="msg-time">@msg.SentAt.ToLocalTime().ToString("HH:mm")</span>
+                                    @if (msg.IsEdited && !msg.IsDeleted)
+                                    {
+                                        <span class="msg-edited">edited</span>
+                                    }
+                                    @if (isMine)
+                                    {
+                                        <span class="msg-status"><i class="fa fa-check-double"></i></span>
+                                    }
+                                </div>
+                            </div>
+                            <div class="msg-actions">
+                                <button class="msg-action-btn" @onclick="() => StartReply(msg)" title="Reply">
+                                    <i class="fa fa-reply"></i>
+                                </button>
+                                @if (isMine && !msg.IsDeleted)
+                                {
+                                    <button class="msg-action-btn" @onclick="() => StartEdit(msg)" title="Edit">
+                                        <i class="fa fa-edit"></i>
+                                    </button>
+                                    <button class="msg-action-btn danger" @onclick="() => DeleteMsg(msg.Id)" title="Delete">
+                                        <i class="fa fa-trash"></i>
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    }
+                    <div id="messages-end"></div>
+                </div>
+            }
+        </div>
+
+        <!-- Reply / Edit context bar -->
+        @if (replyTo != null)
+        {
+            <div class="compose-context reply-bar">
+                <div class="context-info">
+                    <i class="fa fa-reply" style="color:var(--accent)"></i>
+                    <div>
+                        <div class="context-author">Reply to @replyTo.Sender?.DisplayName</div>
+                        <div class="context-text">@Truncate(replyTo.Content, 60)</div>
+                    </div>
+                </div>
+                <button class="icon-btn" @onclick="CancelReply"><i class="fa fa-times"></i></button>
+            </div>
+        }
+        @if (editingMessage != null)
+        {
+            <div class="compose-context edit-bar">
+                <div class="context-info">
+                    <i class="fa fa-pencil-alt" style="color:var(--warning)"></i>
+                    <div>
+                        <div class="context-author">Editing message</div>
+                        <div class="context-text">@Truncate(editingMessage.Content, 60)</div>
+                    </div>
+                </div>
+                <button class="icon-btn" @onclick="CancelEdit"><i class="fa fa-times"></i></button>
+            </div>
+        }
+
+        <!-- Compose bar -->
+        <div class="compose-bar">
+            <div class="compose-input-wrap">
+                <textarea
+                    rows="1"
+                    placeholder="Type a message... (Enter to send)"
+                    value="@messageText"
+                    @oninput="HandleTextInput"
+                    @onkeydown="HandleKeyDown"
+                    class="compose-input"></textarea>
+            </div>
+            <button class="btn-send @(!string.IsNullOrWhiteSpace(messageText) ? "active" : "")"
+                    @onclick="SendMessage">
+                <i class="fa fa-paper-plane"></i>
+            </button>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public int ChatId { get; set; }
+    [Parameter] public string? CurrentUserId { get; set; }
+    [Parameter] public EventCallback OnMessageSent { get; set; }
+
+    private Chat? chat;
+    private List<Message> messages = new();
+    private string messageText = "";
+    private bool isLoadingMessages = true;
+    private HubConnection? hub;
+    private Message? replyTo;
+    private Message? editingMessage;
+    private HashSet<string> typingUsers = new();
+    private System.Timers.Timer? typingTimer;
+    private bool hubConnected = false;
+    private int _previousChatId = 0;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        isLoadingMessages = true;
+        replyTo = null;
+        editingMessage = null;
+        typingUsers.Clear();
+        StateHasChanged();
+
+        chat = await ChatSvc.GetChatAsync(ChatId);
+        messages = await ChatSvc.GetMessagesAsync(ChatId);
+        isLoadingMessages = false;
+        StateHasChanged();
+
+        await SetupHub();
+        await ScrollToBottom();
+    }
+
+    private async Task SetupHub()
+    {
+        // Leave the previous chat group (use saved id, not current ChatId)
+        if (hub != null && hubConnected && _previousChatId != 0)
+        {
+            try { await hub.SendAsync("LeaveChat", _previousChatId); } catch { }
+        }
+
+        // Reuse existing connected hub — only join the new chat group
+        if (hub != null && hubConnected)
+        {
+            _previousChatId = ChatId;
+            await hub.SendAsync("JoinChat", ChatId);
+            return;
+        }
+
+        // First time — build the hub and register all handlers
+        // Pass browser cookies so SignalR negotiate gets auth context (fixes 401 in Blazor Server)
+        var cookies = HttpContextAccessor.HttpContext?.Request.Cookies;
+        var cookieHeader = cookies != null
+            ? string.Join("; ", cookies.Select(c => $"{c.Key}={c.Value}"))
+            : string.Empty;
+
+        hub = new HubConnectionBuilder()
+            .WithUrl(Nav.ToAbsoluteUri("/chathub"), opts =>
+            {
+                if (!string.IsNullOrEmpty(cookieHeader))
+                    opts.Headers["Cookie"] = cookieHeader;
+            })
+            .WithAutomaticReconnect()
+            .Build();
+
+        hub.Closed += async (_) =>
+        {
+            hubConnected = false;
+            await InvokeAsync(StateHasChanged);
+        };
+
+        hub.Reconnected += async (_) =>
+        {
+            hubConnected = true;
+            await hub.SendAsync("JoinChat", ChatId);
+            await InvokeAsync(StateHasChanged);
+        };
+
+        hub.On<int, string, string, DateTime, bool, int?, string?, string?>(
+            "ReceiveMessage",
+            async (id, content, senderId, sentAt, isEdited, replyToId, senderName, senderAvatar) =>
+            {
+                var existing = messages.FirstOrDefault(m => m.Id == id);
+                if (existing != null) return; // deduplicate
+
+                var newMsg = new Message
+                {
+                    Id = id,
+                    Content = content,
+                    SenderId = senderId,
+                    SentAt = sentAt,
+                    IsEdited = isEdited,
+                    ReplyToId = replyToId,
+                    Sender = new AppUser
+                    {
+                        Id = senderId,
+                        DisplayName = senderName ?? "Unknown",
+                        AvatarUrl = senderAvatar
+                    }
+                };
+
+                // Load reply-to if needed
+                if (replyToId.HasValue)
+                {
+                    newMsg.ReplyTo = messages.FirstOrDefault(m => m.Id == replyToId);
+                }
+
+                messages.Add(newMsg);
+                await InvokeAsync(StateHasChanged);
+                await ScrollToBottom();
+                await OnMessageSent.InvokeAsync();
+            });
+
+        hub.On<int, string>("UserTyping", (chatId, name) =>
+        {
+            if (chatId == ChatId && name != GetCurrentDisplayName())
+            {
+                typingUsers.Add(name);
+                InvokeAsync(StateHasChanged);
+            }
+        });
+
+        hub.On<int>("UserStopTyping", (chatId) =>
+        {
+            if (chatId == ChatId)
+            {
+                typingUsers.Clear();
+                InvokeAsync(StateHasChanged);
+            }
+        });
+
+        await hub.StartAsync();
+        hubConnected = true;
+        _previousChatId = ChatId;
+        await hub.SendAsync("JoinChat", ChatId);
+    }
+
+    private async Task SendMessage()
+    {
+        var text = messageText.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        if (hub == null || !hubConnected) return;
+
+        messageText = "";
+        StateHasChanged();
+
+        if (editingMessage != null)
+        {
+            var editId = editingMessage.Id;
+            var msg = messages.FirstOrDefault(m => m.Id == editId);
+            if (msg != null)
+            {
+                msg.Content = text;
+                msg.IsEdited = true;
+            }
+            editingMessage = null;
+            await ChatSvc.EditMessageAsync(editId, CurrentUserId!, text);
+            StateHasChanged();
+        }
+        else
+        {
+            var replyId = replyTo?.Id;
+            replyTo = null;
+            await hub.SendAsync("SendMessage", ChatId, text, replyId);
+        }
+
+        typingTimer?.Stop();
+        if (hub.State == HubConnectionState.Connected)
+            await hub.SendAsync("StopTyping", ChatId);
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey)
+        {
+            await SendMessage();
+        }
+    }
+
+    private async Task HandleTextInput(ChangeEventArgs e)
+    {
+        messageText = e.Value?.ToString() ?? "";
+
+        if (hub?.State == HubConnectionState.Connected && !string.IsNullOrWhiteSpace(messageText))
+        {
+            await hub.SendAsync("Typing", ChatId, GetCurrentDisplayName());
+
+            typingTimer?.Stop();
+            typingTimer?.Dispose();
+            typingTimer = new System.Timers.Timer(2000);
+            typingTimer.Elapsed += async (_, _) =>
+            {
+                typingTimer?.Stop();
+                if (hub?.State == HubConnectionState.Connected)
+                    await hub.SendAsync("StopTyping", ChatId);
+            };
+            typingTimer.AutoReset = false;
+            typingTimer.Start();
+        }
+    }
+
+    private async Task DeleteMsg(int msgId)
+    {
+        await ChatSvc.DeleteMessageAsync(msgId, CurrentUserId!);
+        var msg = messages.FirstOrDefault(m => m.Id == msgId);
+        if (msg != null) { msg.IsDeleted = true; msg.Content = ""; }
+        StateHasChanged();
+    }
+
+    private void StartReply(Message msg) { replyTo = msg; editingMessage = null; }
+    private void CancelReply() => replyTo = null;
+
+    private void StartEdit(Message msg)
+    {
+        editingMessage = msg;
+        messageText = msg.Content;
+        replyTo = null;
+    }
+    private void CancelEdit() { editingMessage = null; messageText = ""; }
+
+    private AppUser? GetOtherUser() =>
+        chat?.Participants.FirstOrDefault(p => p.UserId != CurrentUserId)?.User;
+
+    private string GetCurrentDisplayName() =>
+        chat?.Participants.FirstOrDefault(p => p.UserId == CurrentUserId)?.User?.DisplayName ?? "Someone";
+
+    private async Task ScrollToBottom()
+    {
+        await Task.Delay(80);
+        try { await JS.InvokeVoidAsync("scrollToBottom", "messages-container"); } catch { }
+    }
+
+    private static string Truncate(string? s, int len) =>
+        s == null ? "" : s.Length > len ? s[..len] + "…" : s;
+
+    private static string FormatDate(DateTime d)
+    {
+        if (d == DateTime.Today) return "Today";
+        if (d == DateTime.Today.AddDays(-1)) return "Yesterday";
+        return d.ToString("dd MMMM yyyy");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        typingTimer?.Dispose();
+        if (hub != null)
+        {
+            try { await hub.SendAsync("LeaveChat", _previousChatId != 0 ? _previousChatId : ChatId); } catch { }
+            await hub.StopAsync();
+            await hub.DisposeAsync();
+        }
+    }
+}

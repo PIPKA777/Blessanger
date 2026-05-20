@@ -1,0 +1,87 @@
+@inherits LayoutComponentBase
+@inject NavigationManager Nav
+@inject AuthenticationStateProvider AuthStateProvider
+
+<div class="app-shell">
+    <AuthorizeView>
+        <Authorized>
+            <div class="sidebar">
+                <div class="sidebar-header">
+                    <div class="logo">
+                        <span class="logo-icon">✦</span>
+                        <span class="logo-text">Blessanger</span>
+                    </div>
+                    <button class="icon-btn" @onclick="NewChat" title="New Chat">
+                        <i class="fa fa-edit"></i>
+                    </button>
+                </div>
+
+                <div class="sidebar-search">
+                    <div class="search-box">
+                        <i class="fa fa-search"></i>
+                        <input type="text" placeholder="Search chats..." @bind="searchQuery" @oninput="OnSearch" />
+                    </div>
+                </div>
+
+                <nav class="sidebar-nav">
+                    <a href="/" class="nav-link @(IsActive("/") ? "active" : "")">
+                        <i class="fa fa-comment-dots"></i>
+                        <span>Chats</span>
+                    </a>
+                    <a href="/contacts" class="nav-link @(IsActive("/contacts") ? "active" : "")">
+                        <i class="fa fa-users"></i>
+                        <span>Contacts</span>
+                    </a>
+                    <a href="/settings" class="nav-link @(IsActive("/settings") ? "active" : "")">
+                        <i class="fa fa-cog"></i>
+                        <span>Settings</span>
+                    </a>
+                </nav>
+
+                <div class="sidebar-footer">
+                    <div class="user-chip">
+                        <div class="avatar avatar-sm">
+                            <span>@(context.User.Identity?.Name?.FirstOrDefault())</span>
+                            <span class="online-dot"></span>
+                        </div>
+                        <span class="user-name">@context.User.Identity?.Name</span>
+                    </div>
+                    <form action="/api/logout" method="post">
+                        <AntiforgeryToken />
+                        <button type="submit" class="icon-btn logout-btn" title="Logout">
+                            <i class="fa fa-sign-out-alt"></i>
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <main class="main-content">
+                @Body
+            </main>
+        </Authorized>
+        <NotAuthorized>
+            <main class="main-content full">
+                @Body
+            </main>
+        </NotAuthorized>
+    </AuthorizeView>
+</div>
+
+@code {
+    private string searchQuery = "";
+
+    private bool IsActive(string path)
+    {
+        return Nav.Uri.EndsWith(path) || (path != "/" && Nav.Uri.Contains(path));
+    }
+
+    private void NewChat()
+    {
+        Nav.NavigateTo("/contacts");
+    }
+
+    private void OnSearch(ChangeEventArgs e)
+    {
+        searchQuery = e.Value?.ToString() ?? "";
+    }
+}

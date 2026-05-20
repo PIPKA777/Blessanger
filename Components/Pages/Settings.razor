@@ -1,0 +1,129 @@
+@page "/settings"
+@attribute [Authorize]
+@inject UserService UserSvc
+@inject UserManager<AppUser> UserMgr
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>Settings — Blessanger</PageTitle>
+
+<div class="page-container settings-page">
+    <div class="page-header">
+        <h2>Settings</h2>
+    </div>
+
+    @if (user != null)
+    {
+        <div class="settings-card">
+            <div class="settings-avatar-section">
+                <div class="avatar avatar-xl">
+                    <span>@(user.DisplayName.FirstOrDefault())</span>
+                    @if (user.IsOnline)
+                    {
+                        <span class="online-dot lg"></span>
+                    }
+                </div>
+                <div class="settings-user-info">
+                    <h3>@user.DisplayName</h3>
+                    <p>@@@user.UserName</p>
+                    <p class="text-muted">Member since @user.CreatedAt.ToString("MMMM yyyy")</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="settings-card">
+            <h3 class="settings-section-title"><i class="fa fa-user"></i> Profile</h3>
+
+            @if (!string.IsNullOrEmpty(successMsg))
+            {
+                <div class="alert alert-success"><i class="fa fa-check-circle"></i> @successMsg</div>
+            }
+
+            <div class="form-group">
+                <label>Display Name</label>
+                <div class="input-wrap">
+                    <i class="fa fa-user"></i>
+                    <input type="text" @bind="displayName" placeholder="Your display name" />
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>Status</label>
+                <div class="input-wrap">
+                    <i class="fa fa-comment"></i>
+                    <input type="text" @bind="status" placeholder="What's on your mind?" maxlength="100" />
+                </div>
+            </div>
+
+            <button class="btn btn-primary" @onclick="SaveProfile" disabled="@isSaving">
+                @if (isSaving) { <span class="spinner"></span> } else { <span>Save Changes</span> }
+            </button>
+        </div>
+
+        <div class="settings-card">
+            <h3 class="settings-section-title"><i class="fa fa-shield-alt"></i> Account</h3>
+            <div class="info-row">
+                <span class="info-label">Username</span>
+                <span class="info-value">@@@user.UserName</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Email</span>
+                <span class="info-value">@user.Email</span>
+            </div>
+        </div>
+
+        <div class="settings-card danger-zone">
+            <h3 class="settings-section-title text-danger"><i class="fa fa-exclamation-triangle"></i> Danger Zone</h3>
+            <p class="text-muted">These actions are irreversible.</p>
+            <form action="/api/logout" method="post">
+                <AntiforgeryToken />
+                <button type="submit" class="btn btn-danger">
+                    <i class="fa fa-sign-out-alt"></i> Sign Out
+                </button>
+            </form>
+        </div>
+    }
+    else
+    {
+        <div class="loading-center"><span class="spinner lg"></span></div>
+    }
+</div>
+
+@code {
+    private AppUser? user;
+    private string displayName = "";
+    private string status = "";
+    private bool isSaving = false;
+    private string? successMsg;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var userId = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (userId != null)
+        {
+            user = await UserSvc.GetUserAsync(userId);
+            if (user != null)
+            {
+                displayName = user.DisplayName;
+                status = user.Status;
+            }
+        }
+    }
+
+    private async Task SaveProfile()
+    {
+        if (user == null) return;
+        isSaving = true;
+        successMsg = null;
+
+        await UserSvc.UpdateProfileAsync(user.Id, displayName, status);
+        user.DisplayName = displayName;
+        user.Status = status;
+        successMsg = "Profile updated successfully!";
+
+        isSaving = false;
+
+        await Task.Delay(3000);
+        successMsg = null;
+    }
+}

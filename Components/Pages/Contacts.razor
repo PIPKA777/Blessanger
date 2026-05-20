@@ -1,0 +1,107 @@
+@page "/contacts"
+@attribute [Authorize]
+@inject UserService UserSvc
+@inject ChatService ChatSvc
+@inject AuthenticationStateProvider AuthState
+@inject NavigationManager Nav
+
+<PageTitle>Contacts — Blessanger</PageTitle>
+
+<div class="page-container">
+    <div class="page-header">
+        <h2>Contacts</h2>
+    </div>
+
+    <div class="search-section">
+        <div class="search-box large">
+            <i class="fa fa-search"></i>
+            <input type="text"
+                   placeholder="Search by username or name..."
+                   value="@searchQuery"
+                   @oninput="HandleSearch" />
+        </div>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="loading-center"><span class="spinner lg"></span></div>
+    }
+    else
+    {
+        <div class="users-grid">
+            @foreach (var user in filteredUsers)
+            {
+                <div class="user-card">
+                    <div class="user-card-avatar avatar">
+                        <span>@(user.DisplayName.FirstOrDefault())</span>
+                        @if (user.IsOnline)
+                        {
+                            <span class="online-dot"></span>
+                        }
+                    </div>
+                    <div class="user-card-info">
+                        <div class="user-card-name">@user.DisplayName</div>
+                        <div class="user-card-username">@@@user.UserName</div>
+                        <div class="user-card-status">@user.Status</div>
+                    </div>
+                    <button class="btn btn-primary btn-sm" @onclick="() => StartChat(user.Id)">
+                        <i class="fa fa-comment"></i> Message
+                    </button>
+                </div>
+            }
+        </div>
+
+        @if (!filteredUsers.Any() && !string.IsNullOrEmpty(searchQuery))
+        {
+            <div class="empty-state">
+                <div class="empty-icon">🔍</div>
+                <p>No users found for "@searchQuery"</p>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private List<AppUser> allUsers = new();
+    private List<AppUser> filteredUsers = new();
+    private string searchQuery = "";
+    private string? currentUserId;
+    private bool isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        currentUserId = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
+        if (currentUserId != null)
+            allUsers = await UserSvc.GetAllUsersAsync(currentUserId);
+
+        filteredUsers = allUsers;
+        isLoading = false;
+    }
+
+    private void HandleSearch(ChangeEventArgs e)
+    {
+        searchQuery = e.Value?.ToString() ?? "";
+        FilterUsers();
+    }
+
+    private void FilterUsers()
+    {
+        if (string.IsNullOrWhiteSpace(searchQuery))
+        {
+            filteredUsers = allUsers;
+            return;
+        }
+        var q = searchQuery.ToLower();
+        filteredUsers = allUsers
+            .Where(u => u.DisplayName.ToLower().Contains(q) || u.UserName!.ToLower().Contains(q))
+            .ToList();
+    }
+
+    private async Task StartChat(string targetUserId)
+    {
+        var chat = await ChatSvc.GetOrCreateDirectChatAsync(currentUserId!, targetUserId);
+        Nav.NavigateTo($"/?chat={chat.Id}");
+    }
+}
